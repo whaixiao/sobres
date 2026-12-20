@@ -40,11 +40,6 @@ export function createApp(db: Db, opts: { today?: () => string; secureCookies?: 
   // Crear cuentas es lo que más interesa a un bot: 5 por IP y hora.
   app.use('/api/auth/register', rateLimit(opts.registerLimit ?? 5, 3_600_000, 'Demasiados registros desde esta red. Prueba más tarde.'));
 
-  // TEMPORAL: diagnóstico de la IP del cliente; borrar tras fijar los saltos de proxy.
-  app.get('/api/debug-ip', (req, res) => {
-    res.json({ ip: req.ip, ips: req.ips, xff: req.headers['x-forwarded-for'], cf: req.headers['cf-connecting-ip'], hops: app.get('trust proxy') });
-  });
-
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
