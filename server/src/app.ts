@@ -4,6 +4,7 @@ import { allocateIncome, currentPeriod, forecastEnvelope, GROUPS, validateRules,
 import { addDays, localToday, parseDate } from './dates.ts';
 import type { Db } from './db.ts';
 import { parseAmount, ValidationError } from './money.ts';
+import { sendResetEmail, type SendResetEmail } from './mail.ts';
 import { rateLimit, securityHeaders } from './security.ts';
 import { categorize, detectRecurring, normalizeDescription, parseStatement, upcomingCharges } from './statement.ts';
 
@@ -27,7 +28,7 @@ const positiveAmount = (v: unknown) => {
 };
 const uid = (res: Response) => res.locals.userId as number;
 
-export function createApp(db: Db, opts: { today?: () => string; secureCookies?: boolean; registerLimit?: number } = {}) {
+export function createApp(db: Db, opts: { today?: () => string; secureCookies?: boolean; registerLimit?: number; sendResetEmail?: SendResetEmail; publicUrl?: string } = {}) {
   const today = opts.today ?? localToday;
   const app = express();
   // Medido en producción: X-Forwarded-For = cliente, Cloudflare, proxy de Render, y el socket es otro proxy interno.
@@ -40,10 +41,14 @@ export function createApp(db: Db, opts: { today?: () => string; secureCookies?: 
   // Crear cuentas es lo que más interesa a un bot: 5 por IP y hora.
   app.use('/api/auth/register', rateLimit(opts.registerLimit ?? 5, 3_600_000, 'Demasiados registros desde esta red. Prueba más tarde.'));
 
+  // Recuperar contraseña manda emails y prueba tokens: límites bajos por IP.
+  app.use('/api/auth/forgot', rateLimit(opts.registerLimit ?? 5, 3_600_000));
+  app.use('/api/auth/reset', rateLimit(opts.registerLimit ?? 10, 3_600_000));
+
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
-  app.use('/api/auth', authRoutes(db, opts.secureCookies ?? false));
+  app.use('/api/auth', authRoutes(db, opts.secureCookies ?? false, opts.sendResetEmail ?? sendResetEmail, opts.publicUrl ?? process.env.PUBLIC_URL ?? 'https://sobres-04mu.onrender.com'));
 
   // Todo lo que hay debajo exige sesión, y cada consulta filtra por el usuario de la sesión.
   app.use('/api', requireUser(db));

@@ -65,6 +65,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
+    fun forgotPassword(email: String) = run(reload = false) {
+        api.forgotPassword(email)
+        "Si hay una cuenta con ese email, te hemos enviado un enlace para elegir una contraseña nueva."
+    }
+
+    fun changePassword(current: String, next: String) = run(reload = false) {
+        api.changePassword(current, next)
+        "Contraseña cambiada. Se han cerrado tus otras sesiones."
+    }
+
     fun logout() = run(reload = false) {
         runCatching { api.logout() } // aunque falle la red, la sesión se borra del móvil
         clearSession()

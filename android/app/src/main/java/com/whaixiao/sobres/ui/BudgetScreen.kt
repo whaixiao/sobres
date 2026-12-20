@@ -58,7 +58,7 @@ import com.whaixiao.sobres.Transaction
 import com.whaixiao.sobres.money
 import com.whaixiao.sobres.shortDate
 
-private enum class Dialog { Expense, Income, Envelope }
+private enum class Dialog { Expense, Income, Envelope, Password }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +99,10 @@ fun BudgetScreen(vm: MainViewModel) {
                         DropdownMenuItem(text = { Text("Nuevo sobre") }, onClick = {
                             menu = false
                             dialog = Dialog.Envelope
+                        })
+                        DropdownMenuItem(text = { Text("Cambiar contraseña") }, onClick = {
+                            menu = false
+                            dialog = Dialog.Password
                         })
                         DropdownMenuItem(text = { Text("Cerrar sesión") }, onClick = {
                             menu = false
@@ -168,6 +172,10 @@ fun BudgetScreen(vm: MainViewModel) {
         }
         Dialog.Envelope -> EnvelopeDialog(onDismiss = { dialog = null }) { name, group, weight ->
             vm.createEnvelope(name, group, weight)
+            dialog = null
+        }
+        Dialog.Password -> PasswordDialog(onDismiss = { dialog = null }) { current, next ->
+            vm.changePassword(current, next)
             dialog = null
         }
         null -> {}

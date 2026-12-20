@@ -63,6 +63,8 @@ data class ImportResult(
 @Serializable data class AuthResult(val email: String, val token: String? = null)
 
 @Serializable private data class Credentials(val email: String, val password: String, val client: String = "app")
+@Serializable private data class Forgot(val email: String)
+@Serializable private data class ChangePassword(val current: String, val next: String)
 @Serializable private data class NewEnvelope(val name: String, val group: String, val weight: Int)
 @Serializable private data class NewIncome(val date: String, val amount: String, val description: String)
 @Serializable private data class NewExpense(val date: String, val amount: String, val description: String, val envelopeId: Int)
@@ -110,6 +112,14 @@ class Api(private val baseUrl: String, private val token: () -> String?) {
     suspend fun login(email: String, password: String, register: Boolean): AuthResult {
         val path = if (register) "/auth/register" else "/auth/login"
         return json.decodeFromString(send("POST", path, body(Credentials(email.trim(), password))))
+    }
+
+    suspend fun forgotPassword(email: String) {
+        send("POST", "/auth/forgot", body(Forgot(email.trim())))
+    }
+
+    suspend fun changePassword(current: String, next: String) {
+        send("POST", "/auth/change-password", body(ChangePassword(current, next)))
     }
 
     suspend fun logout() {

@@ -69,6 +69,19 @@ export function App() {
       .catch(() => setEmail(null));
   }, []);
 
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('reset'));
+  if (resetToken) {
+    return (
+      <ResetPassword
+        token={resetToken}
+        onDone={() => {
+          history.replaceState(null, '', location.pathname); // el token no debe quedarse en la barra de direcciones
+          setResetToken(null);
+          setEmail(null);
+        }}
+      />
+    );
+  }
   if (email === undefined) return <main className="loading">Cargando…</main>;
   if (email === null) return <Login onLogin={setEmail} />;
   return (
@@ -80,10 +93,12 @@ export function App() {
 }
 
 function Login({ onLogin }: { onLogin: (email: string) => void }) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
+  const [info, setInfo] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const register = mode === 'register';
+  const forgot = mode === 'forgot';
 
   async function submit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault();
@@ -91,6 +106,11 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
     setBusy(true);
     setError('');
     try {
+      if (forgot) {
+        await api('POST', '/auth/forgot', { email: String(f.get('email')) });
+        setInfo('Si hay una cuenta con ese email, te hemos enviado un enlace para elegir una contraseña nueva. Caduca en 1 hora.');
+        return;
+      }
       const u = await api<{ email: string }>('POST', `/auth/${mode}`, {
         email: String(f.get('email')),
         password: String(f.get('password')),
@@ -108,36 +128,96 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
       <h1>✉️ Sobres</h1>
       <p className="muted">Tu presupuesto por sobres, sincronizado entre el móvil y el ordenador.</p>
       <section className="panel">
-        <h2>{register ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
+        <h2>{forgot ? 'Recuperar contraseña' : register ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
         <form onSubmit={submit}>
           <label>
             Email <input name="email" type="email" autoComplete="username" required />
           </label>
+          {!forgot && (
+            <label>
+              Contraseña
+              <input
+                name="password"
+                type="password"
+                minLength={8}
+                autoComplete={register ? 'new-password' : 'current-password'}
+                required
+              />
+            </label>
+          )}
+          {info && (
+            <p className="msg" role="status">
+              {info}
+            </p>
+          )}
+          {error && (
+            <p className="msg error" role="alert">
+              {error}
+            </p>
+          )}
+          <button disabled={busy}>{forgot ? 'Enviar enlace' : register ? 'Crear cuenta' : 'Entrar'}</button>
+        </form>
+        <button
+          className="link switch"
+          onClick={() => {
+            setMode(register || forgot ? 'login' : 'register');
+            setError('');
+            setInfo('');
+          }}
+        >
+          {register || forgot ? '¿Ya tienes cuenta? Inicia sesión' : '¿No tienes cuenta? Regístrate'}
+        </button>
+        {mode === 'login' && (
+          <button
+            className="link switch"
+            onClick={() => {
+              setMode('forgot');
+              setError('');
+            }}
+          >
+            ¿Olvidaste tu contraseña?
+          </button>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function ResetPassword({ token, onDone }: { token: string; onDone: () => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(ev: FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('POST', '/auth/reset', { token, password: String(new FormData(ev.currentTarget).get('password')) });
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="auth">
+      <h1>✉️ Sobres</h1>
+      <section className="panel">
+        <h2>Elige una contraseña nueva</h2>
+        <form onSubmit={submit}>
           <label>
-            Contraseña
-            <input
-              name="password"
-              type="password"
-              minLength={8}
-              autoComplete={register ? 'new-password' : 'current-password'}
-              required
-            />
+            Contraseña nueva
+            <input name="password" type="password" minLength={8} autoComplete="new-password" required />
           </label>
           {error && (
             <p className="msg error" role="alert">
               {error}
             </p>
           )}
-          <button disabled={busy}>{register ? 'Crear cuenta' : 'Entrar'}</button>
+          <button disabled={busy}>Guardar y entrar</button>
         </form>
-        <button
-          className="link switch"
-          onClick={() => {
-            setMode(register ? 'login' : 'register');
-            setError('');
-          }}
-        >
-          {register ? '¿Ya tienes cuenta? Inicia sesión' : '¿No tienes cuenta? Regístrate'}
+        <button className="link switch" onClick={onDone}>
+          Volver al inicio
         </button>
       </section>
     </main>
@@ -146,6 +226,7 @@ function Login({ onLogin }: { onLogin: (email: string) => void }) {
 
 function Budget({ email, onLogout }: { email: string; onLogout: () => void }) {
   const [data, setData] = useState<Summary | null>(null);
+  const [changing, setChanging] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
 
   const reload = useCallback(
@@ -199,11 +280,37 @@ function Budget({ email, onLogout }: { email: string; onLogout: () => void }) {
         </div>
         <div className="account">
           <span className="muted small">{email}</span>
+          <button className="link" onClick={() => setChanging(!changing)}>
+            Cambiar contraseña
+          </button>
           <button className="link" onClick={onLogout}>
             Cerrar sesión
           </button>
         </div>
       </header>
+
+      {changing && (
+        <section className="panel">
+          <h2>Cambiar contraseña</h2>
+          <form
+            onSubmit={onSubmit(async (f) => {
+              await api('POST', '/auth/change-password', { current: field(f, 'current'), next: field(f, 'next') });
+              setChanging(false);
+              return 'Contraseña cambiada. Se han cerrado tus otras sesiones.';
+            })}
+          >
+            <label>
+              Contraseña actual
+              <input name="current" type="password" autoComplete="current-password" required />
+            </label>
+            <label>
+              Contraseña nueva
+              <input name="next" type="password" minLength={8} autoComplete="new-password" required />
+            </label>
+            <button>Guardar</button>
+          </form>
+        </section>
+      )}
 
       {message && (
         <p className={`msg ${message.error ? 'error' : ''}`} role={message.error ? 'alert' : 'status'}>

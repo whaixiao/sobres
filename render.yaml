@@ -19,3 +19,10 @@ services:
       # Cadena de conexión de PostgreSQL (Neon): se pide al crear el servicio, no se guarda en el repo.
       - key: DATABASE_URL
         sync: false
+      # Email de recuperación de contraseña (Resend). Sin la clave, el servidor no envía nada.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: PUBLIC_URL
+        value: https://sobres-04mu.onrender.com

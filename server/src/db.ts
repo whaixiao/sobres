@@ -33,6 +33,10 @@ const SCHEMA = [
     token_hash TEXT PRIMARY KEY,
     user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,
     expires_at TIMESTAMPTZ NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS settings (
     user_id INT PRIMARY KEY REFERENCES users ON DELETE CASCADE,
     fixed_bps INT NOT NULL DEFAULT 5000,

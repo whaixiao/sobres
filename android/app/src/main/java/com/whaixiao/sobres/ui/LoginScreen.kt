@@ -79,9 +79,15 @@ fun LoginScreen(vm: MainViewModel) {
                     contentType = if (register) ContentType.NewPassword else ContentType.Password
                 },
             )
-            vm.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            vm.message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Button(onClick = submit, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
                 if (vm.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text(if (register) "Crear cuenta" else "Entrar")
+            }
+            if (!register) {
+                TextButton(
+                    onClick = { if (email.isNotBlank()) vm.forgotPassword(email) else vm.message = "Escribe tu email y vuelve a pulsar" },
+                    enabled = !vm.busy,
+                ) { Text("¿Olvidaste tu contraseña?") }
             }
             TextButton(onClick = {
                 register = !register
