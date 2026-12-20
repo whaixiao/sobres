@@ -49,7 +49,7 @@ fun LoginScreen(vm: MainViewModel) {
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("✉️ Sobres", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 32.dp))
+            Text("Sobres", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(top = 32.dp))
             Text(
                 "Tu presupuesto por sobres, sincronizado entre el móvil y el ordenador.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

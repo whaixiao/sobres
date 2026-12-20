@@ -18,6 +18,18 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        // La clave vive fuera del repo (~/.gradle/gradle.properties); sin ella el release queda sin firmar.
+        providers.gradleProperty("sobres.signing.file").orNull?.let { file ->
+            create("release") {
+                storeFile = file(file)
+                storePassword = providers.gradleProperty("sobres.signing.password").get()
+                keyAlias = "sobres"
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField("String", "API_URL", apiUrl("sobres.debugApiUrl"))
@@ -25,6 +37,7 @@ android {
         release {
             buildConfigField("String", "API_URL", apiUrl("sobres.releaseApiUrl"))
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 

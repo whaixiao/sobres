@@ -12,7 +12,7 @@ let close: () => void;
 before(async () => {
   const db = new PGlite();
   await migrate(db);
-  const server = createApp(db, { today: () => '2026-03-10' }).listen(0);
+  const server = createApp(db, { today: () => '2026-03-10', registerLimit: 1000 }).listen(0);
   base = `http://localhost:${(server.address() as AddressInfo).port}/api`;
   close = () => server.close();
 });

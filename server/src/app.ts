@@ -4,6 +4,7 @@ import { allocateIncome, currentPeriod, forecastEnvelope, GROUPS, validateRules,
 import { addDays, localToday, parseDate } from './dates.ts';
 import type { Db } from './db.ts';
 import { parseAmount, ValidationError } from './money.ts';
+import { rateLimit, securityHeaders } from './security.ts';
 import { categorize, detectRecurring, normalizeDescription, parseStatement, upcomingCharges } from './statement.ts';
 
 const text = (v: unknown, field: string) => {
@@ -26,11 +27,16 @@ const positiveAmount = (v: unknown) => {
 };
 const uid = (res: Response) => res.locals.userId as number;
 
-export function createApp(db: Db, opts: { today?: () => string; secureCookies?: boolean } = {}) {
+export function createApp(db: Db, opts: { today?: () => string; secureCookies?: boolean; registerLimit?: number } = {}) {
   const today = opts.today ?? localToday;
   const app = express();
   app.set('trust proxy', 1); // detrás del proxy de Render: IP real del cliente y HTTPS
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.use(securityHeaders);
+  app.use(express.json({ limit: '100kb' }));
+  app.use('/api', rateLimit(300, 60_000)); // uso normal de sobra; un bot no
+  // Crear cuentas es lo que más interesa a un bot: 5 por IP y hora.
+  app.use('/api/auth/register', rateLimit(opts.registerLimit ?? 5, 3_600_000, 'Demasiados registros desde esta red. Prueba más tarde.'));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
