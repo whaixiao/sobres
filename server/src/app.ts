@@ -30,7 +30,9 @@ const uid = (res: Response) => res.locals.userId as number;
 export function createApp(db: Db, opts: { today?: () => string; secureCookies?: boolean; registerLimit?: number } = {}) {
   const today = opts.today ?? localToday;
   const app = express();
-  app.set('trust proxy', 1); // detrás del proxy de Render: IP real del cliente y HTTPS
+  // Cliente → Cloudflare → proxy de Render → app: con 1 salto req.ip era la IP (variable) de Cloudflare y los límites por IP no se llenaban nunca.
+  // Con 2 saltos es la IP real; lo que el cliente ponga en X-Forwarded-For queda a la izquierda y se ignora.
+  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 2));
   app.disable('x-powered-by');
   app.use(securityHeaders);
   app.use(express.json({ limit: '100kb' }));
