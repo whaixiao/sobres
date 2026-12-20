@@ -47,7 +47,36 @@ h2 {
 }
 
 .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
   margin-bottom: 1rem;
+}
+
+.account {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+}
+
+.auth {
+  max-width: 420px;
+  padding-top: 3rem;
+}
+
+.switch {
+  margin-top: 1rem;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.scroll {
+  overflow-x: auto;
 }
 
 .msg {

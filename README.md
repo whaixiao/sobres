@@ -10,7 +10,15 @@
 (alquiler, comida, ocio, ahorro) y te dice cuánto queda en cada uno, **cuánto puedes gastar al día**
 y **cuándo te quedarás sin dinero al ritmo actual**. No es solo un historial de gastos.
 
+Tiene cuentas de usuario: inicias sesión en el ordenador o en el móvil y ves los mismos datos.
+En el móvil se instala como una app más (se añade a la pantalla de inicio).
+
 ![Captura de Sobres](docs/captura.png)
+
+<p>
+  <img src="docs/login.png" width="240" alt="Inicio de sesión en el móvil" />
+  <img src="docs/movil.png" width="240" alt="Sobres en el móvil" />
+</p>
 
 ## Qué hace
 
@@ -23,7 +31,9 @@ y **cuándo te quedarás sin dinero al ritmo actual**. No es solo un historial d
 | **Categorización automática** | Reglas por palabra clave (palabra completa, sin tildes ni mayúsculas) y, si no hay regla, lo que asignaste antes al mismo concepto. |
 | **Sin duplicados** | Cada movimiento importado lleva una huella; reimportar el mismo extracto no duplica nada, pero dos cafés iguales el mismo día cuentan como dos. |
 | **Cargos recurrentes** | Detecta suscripciones (mismo concepto cada 26–35 días con importe parecido) y avisa de los cobros de los próximos 7 días. |
-| **Privacidad** | Sin `DATABASE_URL`, los datos se guardan en una carpeta local con PGlite (Postgres embebido). No hay cuentas, ni analítica, ni llamadas a terceros. |
+| **Cuentas y sincronización** | Registro con email y contraseña. Los datos viven en el servidor, así que el móvil y el ordenador ven siempre lo mismo. |
+| **Instalable en el móvil** | Manifiesto de aplicación web (PWA) con iconos: «Añadir a pantalla de inicio» la abre a pantalla completa, como una app nativa. |
+| **Privacidad** | Cada usuario solo ve sus datos (lo garantiza la propia base de datos, ver abajo). Sin analítica ni llamadas a terceros. Para uso personal también funciona sin servidor de base de datos, con PGlite en una carpeta local. |
 
 ## El dinero nunca es float
 
@@ -43,11 +53,31 @@ desaparecen. Por eso:
 Las fechas se guardan como `DATE` y viajan como texto `AAAA-MM-DD`: sin horas ni zonas horarias
 que muevan el día cerca de medianoche. «Hoy» se calcula con la fecha local, no con UTC.
 
+## Seguridad
+
+Son datos financieros, así que cada decisión está pensada para que un fallo no los exponga:
+
+- **Contraseñas con scrypt** (de la librería estándar de Node, resistente a fuerza bruta con GPU) y
+  sal aleatoria por usuario. Nunca se guardan en claro.
+- **Sesión en cookie `HttpOnly`, `Secure` y `SameSite=Lax`:** el JavaScript de la página no puede
+  leerla (protege de XSS), solo viaja por HTTPS, y otras webs no pueden usarla para enviar
+  peticiones en tu nombre (CSRF). La importación solo acepta `text/csv`, un tipo que un formulario
+  de otra web no puede enviar.
+- **El token de sesión se guarda como SHA-256:** si se filtrara la tabla de sesiones, no serviría
+  para entrar. Cerrar sesión la borra del servidor, no solo del navegador.
+- **Aislamiento entre usuarios en la base de datos, no solo en el código:** todas las tablas llevan
+  `user_id` y las referencias a sobres son claves foráneas compuestas `(user_id, envelope_id)`.
+  Aunque alguien adivine el id del sobre de otra persona, PostgreSQL rechaza usarlo. Hay tests que
+  lo comprueban con dos cuentas.
+- **Login sin pistas:** el mismo mensaje y el mismo tiempo de respuesta si el email no existe o la
+  contraseña es incorrecta, y bloqueo tras 10 intentos fallidos en 15 minutos.
+
 ## Arquitectura
 
 ```
 sobres/
 ├── server/              API en Node + Express (TypeScript sin paso de compilación)
+│   ├── src/auth.ts      registro, login, sesiones y límite de intentos
 │   ├── src/money.ts     céntimos: parseo de importes y reparto exacto
 │   ├── src/budget.ts    reglas de reparto, periodo y previsión
 │   ├── src/statement.ts CSV, categorización y cargos recurrentes
@@ -85,7 +115,7 @@ cd server && npm install && npm run dev
 cd web && npm install && npm run dev
 ```
 
-Prueba la importación con [`docs/ejemplo-extracto.csv`](docs/ejemplo-extracto.csv).
+Al abrirla, crea una cuenta (en local queda guardada en `server/data`). Prueba la importación con [`docs/ejemplo-extracto.csv`](docs/ejemplo-extracto.csv).
 
 **Con PostgreSQL** (por ejemplo con el `docker-compose.yml` incluido):
 
@@ -97,6 +127,21 @@ DATABASE_URL=postgres://sobres:sobres@localhost:5432/sobres npm start   # dentro
 **Un solo proceso:** tras `npm run build` en `web/`, `npm start` en `server/` sirve también la web en
 http://localhost:3000.
 
+## Despliegue (para usarla desde el móvil)
+
+1. **Base de datos:** crea un proyecto gratuito en [Neon](https://neon.tech) y copia su cadena de
+   conexión (`postgresql://…?sslmode=require`). Neon es gratis sin caducidad; la base de datos gratuita
+   de Render se borra a los 30 días.
+2. **Servidor:** en [Render](https://render.com), *New → Blueprint* y elige este repositorio. Lee
+   [`render.yaml`](render.yaml) y te pide `DATABASE_URL`: pega la de Neon. Las tablas se crean solas
+   al arrancar.
+3. **Móvil:** abre la URL de Render (`https://sobres-xxxx.onrender.com`), crea tu cuenta y añádela a la
+   pantalla de inicio (Android/Chrome: menú ⋮ → *Instalar aplicación*; iPhone/Safari: compartir →
+   *Añadir a pantalla de inicio*).
+
+En el plan gratuito de Render el servidor se duerme tras 15 minutos sin uso y la primera petición
+tarda unos 50 segundos en despertarlo.
+
 ### Tests
 
 ```bash
@@ -107,6 +152,10 @@ cd server && npm test && npm run typecheck
 
 | Método | Ruta | Cuerpo |
 | --- | --- | --- |
+| `POST` | `/api/auth/register` | `{ email, password }` (mínimo 8 caracteres) → cookie de sesión |
+| `POST` | `/api/auth/login` | `{ email, password }` → cookie de sesión |
+| `POST` | `/api/auth/logout` | — |
+| `GET` | `/api/auth/me` | — email de la sesión |
 | `GET` | `/api/summary` | — sobres con saldo, gasto diario y previsión; próximos cobros; movimientos |
 | `POST` | `/api/envelopes` | `{ name, group: "fixed" \| "variable" \| "savings", weight? }` |
 | `DELETE` | `/api/envelopes/:id` | — |
@@ -118,15 +167,17 @@ cd server && npm test && npm run typecheck
 | `DELETE` | `/api/keyword-rules/:id` | — |
 | `POST` | `/api/import` | CSV como `text/csv` |
 
-Los importes se envían como texto y **solo el servidor** los convierte a céntimos: un único parser,
+Todo salvo `/api/auth/*` y `/api/health` exige sesión. Los importes se envían como texto y **solo el servidor** los convierte a céntimos: un único parser,
 una única fuente de verdad.
 
 ## Límites conocidos
 
 - El CSV debe estar en UTF-8 (algunos bancos exportan en Latin-1).
 - Los ingresos del extracto no se reparten solos: registra la paga en «Nueva paga».
-- Una sola persona por instalación; no hay autenticación (pensado para uso local). Por eso la API
-  escucha solo en `127.0.0.1`; cambia `HOST` únicamente si pones delante algo que autentique.
+- No hay recuperación de contraseña por email ni verificación del email al registrarse.
+- Sin conexión a internet la app no funciona: los datos están en el servidor.
+- El límite de intentos de login vive en memoria: vale para un único servidor, no para varios.
+- En local la API escucha solo en `127.0.0.1`; en un servidor se usa `HOST=0.0.0.0` (ya está en `render.yaml`).
 
 ## Licencia
 
