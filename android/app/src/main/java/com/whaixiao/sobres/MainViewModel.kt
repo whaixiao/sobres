@@ -25,6 +25,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     /** Mensaje para el usuario (resultado o error); la pantalla lo muestra y lo borra. */
     var message by mutableStateOf<String?>(null)
+    /** true si el mensaje es un error (se pinta en rojo); false si es un aviso normal. */
+    var messageIsError by mutableStateOf(false)
 
     init {
         if (email != null) refresh()
@@ -36,12 +38,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             busy = true
             try {
                 message = action()
+                messageIsError = false
                 if (reload && email != null) summary = api.summary()
             } catch (e: ApiException) {
                 if (e.status == 401 && email != null) clearSession() // sesión caducada o cerrada
                 message = e.message
+                messageIsError = true
             } catch (e: IOException) {
                 message = "No se puede conectar con el servidor"
+                messageIsError = true
             } finally {
                 busy = false
             }
