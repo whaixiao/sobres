@@ -1,0 +1,15 @@
+# PostgreSQL local para desarrollo. Arranca la API con:
+#   DATABASE_URL=postgres://sobres:sobres@localhost:5432/sobres npm start
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: sobres
+      POSTGRES_PASSWORD: sobres
+      POSTGRES_DB: sobres
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

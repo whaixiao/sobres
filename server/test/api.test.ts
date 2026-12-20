@@ -1,0 +1,80 @@
+import { PGlite } from '@electric-sql/pglite';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/app.ts';
+import { migrate } from '../src/db.ts';
+
+// Postgres real en memoria (PGlite): mismas consultas que en producción, sin servidor.
+let base: string;
+let close: () => void;
+
+before(async () => {
+  const db = new PGlite();
+  await migrate(db);
+  const server = createApp(db, () => '2026-03-10').listen(0);
+  base = `http://localhost:${(server.address() as AddressInfo).port}/api`;
+  close = () => server.close();
+});
+after(() => close());
+
+async function call(method: string, path: string, body?: unknown, csv?: string) {
+  const res = await fetch(base + path, {
+    method,
+    headers: { 'content-type': csv ? 'text/csv' : 'application/json' },
+    body: csv ?? (body === undefined ? undefined : JSON.stringify(body)),
+  });
+  return { status: res.status, body: res.status === 204 ? null : await res.json() };
+}
+
+test('flujo completo: sobres, paga, gastos, importación y previsión', async () => {
+  const ids: Record<string, number> = {};
+  for (const [name, group, weight] of [
+    ['Alquiler', 'fixed', 1],
+    ['Comida', 'variable', 2],
+    ['Ocio', 'variable', 1],
+    ['Ahorro', 'savings', 1],
+  ] as const) {
+    const r = await call('POST', '/envelopes', { name, group, weight });
+    assert.equal(r.status, 201);
+    ids[name] = r.body.id;
+  }
+  assert.equal((await call('POST', '/envelopes', { name: 'Ocio', group: 'variable' })).status, 409);
+  assert.equal((await call('POST', '/envelopes', { name: 'X', group: 'otro' })).status, 400);
+
+  const income = await call('POST', '/incomes', { date: '01/03/2026', amount: '1.500,00' });
+  assert.equal(income.status, 201);
+  assert.equal(income.body.allocation.reduce((s: number, a: { amount: number }) => s + a.amount, 0), 150000);
+
+  assert.equal((await call('POST', '/keyword-rules', { keyword: 'mercadona', envelopeId: ids.Comida })).status, 201);
+  assert.equal((await call('POST', '/keyword-rules', { keyword: '123', envelopeId: ids.Comida })).status, 400);
+  assert.equal((await call('POST', '/transactions', { date: '2026-03-02', amount: '60', description: 'Cine', envelopeId: ids.Ocio })).status, 201);
+
+  const csv = 'Fecha;Concepto;Importe\n03/03/2026;MERCADONA;-45,30\n03/03/2026;MERCADONA;-45,30\n04/03/2026;Bizum Ana;-10\n01/03/2026;NOMINA;1500\n';
+  const first = await call('POST', '/import', undefined, csv);
+  assert.deepEqual(first.body, { imported: 3, duplicates: 0, uncategorized: 1, skippedIncomes: 1, errors: [] });
+  const again = await call('POST', '/import', undefined, csv);
+  assert.deepEqual(again.body, { imported: 0, duplicates: 3, uncategorized: 0, skippedIncomes: 1, errors: [] });
+  assert.equal((await call('POST', '/import', undefined, 'hola')).status, 400);
+
+  const summary = (await call('GET', '/summary')).body;
+  assert.deepEqual(summary.period, { start: '2026-03-01', end: '2026-03-31' });
+  const byName = Object.fromEntries(summary.envelopes.map((e: { name: string }) => [e.name, e]));
+  assert.equal(byName.Alquiler.balance, 75000);
+  assert.equal(byName.Comida.balance, 30000 - 9060);
+  // Ocio: 150 € recibidos, 60 € gastados en 10 días → al ritmo de 6 €/día dura 15 días más.
+  assert.equal(byName.Ocio.balance, 9000);
+  assert.equal(byName.Ocio.runOutDate, '2026-03-25');
+  assert.equal(byName.Ocio.atRisk, true);
+
+  // El Bizum quedó sin sobre: se asigna a mano y la próxima vez se categoriza solo por historial.
+  const bizum = summary.transactions.find((t: { description: string }) => t.description === 'Bizum Ana');
+  assert.equal(bizum.envelopeId, null);
+  assert.equal((await call('PATCH', `/transactions/${bizum.id}`, { envelopeId: ids.Ocio })).status, 204);
+  const later = await call('POST', '/import', undefined, 'Fecha;Concepto;Importe\n05/03/2026;Bizum Ana;-5\n');
+  assert.equal(later.body.uncategorized, 0);
+
+  assert.equal((await call('PUT', '/rules', { fixed: 6000, variable: 2000, savings: 1000 })).status, 400);
+  assert.equal((await call('PUT', '/rules', { fixed: 6000, variable: 2000, savings: 2000 })).status, 200);
+  assert.equal((await call('GET', '/nada')).status, 404);
+});
