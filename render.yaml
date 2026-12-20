@@ -5,7 +5,8 @@ services:
     name: sobres
     runtime: node
     plan: free
-    buildCommand: npm ci --prefix web && npm run build --prefix web && npm ci --omit=dev --prefix server
+    # NODE_ENV=production haría que npm ci omitiera tsc y vite, que el build de la web necesita.
+    buildCommand: npm ci --include=dev --prefix web && npm run build --prefix web && npm ci --omit=dev --prefix server
     startCommand: npm start --prefix server
     healthCheckPath: /api/health
     envVars:
