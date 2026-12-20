@@ -12,22 +12,31 @@ let close: () => void;
 before(async () => {
   const db = new PGlite();
   await migrate(db);
-  const server = createApp(db, () => '2026-03-10').listen(0);
+  const server = createApp(db, { today: () => '2026-03-10' }).listen(0);
   base = `http://localhost:${(server.address() as AddressInfo).port}/api`;
   close = () => server.close();
 });
 after(() => close());
 
-async function call(method: string, path: string, body?: unknown, csv?: string) {
-  const res = await fetch(base + path, {
-    method,
-    headers: { 'content-type': csv ? 'text/csv' : 'application/json' },
-    body: csv ?? (body === undefined ? undefined : JSON.stringify(body)),
-  });
-  return { status: res.status, body: res.status === 204 ? null : await res.json() };
+/** Cliente HTTP con su propia cookie de sesión, como un navegador. */
+function client() {
+  let cookie = '';
+  return async function call(method: string, path: string, body?: unknown, csv?: string) {
+    const res = await fetch(base + path, {
+      method,
+      headers: { 'content-type': csv ? 'text/csv' : 'application/json', cookie },
+      body: csv ?? (body === undefined ? undefined : JSON.stringify(body)),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return { status: res.status, body: res.status === 204 ? null : await res.json(), setCookie: set };
+  };
 }
 
 test('flujo completo: sobres, paga, gastos, importación y previsión', async () => {
+  const call = client();
+  assert.equal((await call('POST', '/auth/register', { email: 'Ana@Example.com', password: 'contraseña-segura' })).status, 201);
+
   const ids: Record<string, number> = {};
   for (const [name, group, weight] of [
     ['Alquiler', 'fixed', 1],
@@ -77,4 +86,75 @@ test('flujo completo: sobres, paga, gastos, importación y previsión', async ()
   assert.equal((await call('PUT', '/rules', { fixed: 6000, variable: 2000, savings: 1000 })).status, 400);
   assert.equal((await call('PUT', '/rules', { fixed: 6000, variable: 2000, savings: 2000 })).status, 200);
   assert.equal((await call('GET', '/nada')).status, 404);
+});
+
+test('sin sesión no se accede a nada', async () => {
+  const anon = client();
+  assert.equal((await anon('GET', '/summary')).status, 401);
+  assert.equal((await anon('POST', '/envelopes', { name: 'X', group: 'fixed' })).status, 401);
+  assert.equal((await anon('GET', '/health')).status, 200);
+});
+
+test('cada usuario solo ve y toca sus propios datos', async () => {
+  const ana = client();
+  const bea = client();
+  await ana('POST', '/auth/register', { email: 'ana2@example.com', password: 'contraseña-ana' });
+  await bea('POST', '/auth/register', { email: 'bea@example.com', password: 'contraseña-bea' });
+
+  const anaEnvelope = (await ana('POST', '/envelopes', { name: 'Comida', group: 'variable' })).body.id;
+  // El mismo nombre de sobre está permitido en otra cuenta.
+  assert.equal((await bea('POST', '/envelopes', { name: 'Comida', group: 'variable' })).status, 201);
+  const anaTx = (await ana('POST', '/transactions', { date: '2026-03-02', amount: '5', description: 'Pan', envelopeId: anaEnvelope })).body.id;
+
+  const beaSummary = (await bea('GET', '/summary')).body;
+  assert.equal(beaSummary.envelopes.length, 1);
+  assert.equal(beaSummary.transactions.length, 0);
+
+  // Bea no puede usar ni modificar lo de Ana aunque adivine los ids.
+  assert.equal((await bea('POST', '/transactions', { date: '2026-03-02', amount: '5', description: 'X', envelopeId: anaEnvelope })).status, 400);
+  assert.equal((await bea('POST', '/keyword-rules', { keyword: 'pan', envelopeId: anaEnvelope })).status, 400);
+  await bea('PATCH', `/transactions/${anaTx}`, { envelopeId: null });
+  await bea('DELETE', `/envelopes/${anaEnvelope}`);
+  const anaSummary = (await ana('GET', '/summary')).body;
+  assert.equal(anaSummary.envelopes.length, 1);
+  assert.equal(anaSummary.transactions[0].envelopeId, anaEnvelope);
+
+  // El mismo extracto importado por dos personas no choca entre cuentas.
+  const csv = 'Fecha;Concepto;Importe\n03/03/2026;MERCADONA;-45,30\n';
+  assert.equal((await ana('POST', '/import', undefined, csv)).body.imported, 1);
+  assert.equal((await bea('POST', '/import', undefined, csv)).body.imported, 1);
+});
+
+test('registro, login, cookie segura y cierre de sesión', async () => {
+  const call = client();
+  const reg = await call('POST', '/auth/register', { email: 'carlos@example.com', password: 'una-clave-larga' });
+  assert.equal(reg.status, 201);
+  assert.match(reg.setCookie!, /HttpOnly/);
+  assert.match(reg.setCookie!, /SameSite=Lax/);
+
+  assert.equal((await client()('POST', '/auth/register', { email: 'CARLOS@example.com', password: 'otra-clave-larga' })).status, 409);
+  assert.equal((await client()('POST', '/auth/register', { email: 'no-es-email', password: 'una-clave-larga' })).status, 400);
+  assert.equal((await client()('POST', '/auth/register', { email: 'x@example.com', password: 'corta' })).status, 400);
+
+  // Desde otro dispositivo (otro cliente) se entra con la misma cuenta y se ven los mismos datos.
+  await call('POST', '/envelopes', { name: 'Ocio', group: 'variable' });
+  const movil = client();
+  assert.equal((await movil('POST', '/auth/login', { email: 'carlos@example.com', password: 'mala-clave' })).status, 401);
+  assert.equal((await movil('POST', '/auth/login', { email: 'Carlos@Example.com', password: 'una-clave-larga' })).status, 200);
+  assert.equal((await movil('GET', '/auth/me')).body.email, 'carlos@example.com');
+  assert.equal((await movil('GET', '/summary')).body.envelopes[0].name, 'Ocio');
+
+  assert.equal((await movil('POST', '/auth/logout')).status, 204);
+  assert.equal((await movil('GET', '/summary')).status, 401);
+  assert.equal((await call('GET', '/summary')).status, 200); // la sesión del PC sigue viva
+});
+
+test('bloquea el login tras 10 intentos fallidos', async () => {
+  const call = client();
+  await call('POST', '/auth/register', { email: 'dani@example.com', password: 'clave-correcta' });
+  const attacker = client();
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await attacker('POST', '/auth/login', { email: 'dani@example.com', password: 'probando-' + i })).status, 401);
+  }
+  assert.equal((await attacker('POST', '/auth/login', { email: 'dani@example.com', password: 'clave-correcta' })).status, 429);
 });

@@ -43,6 +43,8 @@ const eur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' 
 const money = (cents: number) => eur.format(cents / 100);
 const day = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
 
+let onUnauthorized = () => {};
+
 async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const csv = typeof body === 'string';
   const res = await fetch(`/api${path}`, {
@@ -51,11 +53,98 @@ async function api<T = unknown>(method: string, path: string, body?: unknown): P
     body: body === undefined ? undefined : csv ? body : JSON.stringify(body),
   });
   const data = res.status === 204 ? null : await res.json().catch(() => null);
+  // Sesión caducada o cerrada en otro sitio: volver a la pantalla de login.
+  if (res.status === 401 && !path.startsWith('/auth/')) onUnauthorized();
   if (!res.ok) throw new Error(data?.error ?? `Error ${res.status}`);
   return data as T;
 }
 
 export function App() {
+  // undefined = comprobando sesión; null = sin sesión.
+  const [email, setEmail] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    onUnauthorized = () => setEmail(null);
+    api<{ email: string }>('GET', '/auth/me')
+      .then((u) => setEmail(u.email))
+      .catch(() => setEmail(null));
+  }, []);
+
+  if (email === undefined) return <main className="loading">Cargando…</main>;
+  if (email === null) return <Login onLogin={setEmail} />;
+  return (
+    <Budget
+      email={email}
+      onLogout={() => api('POST', '/auth/logout').finally(() => setEmail(null))}
+    />
+  );
+}
+
+function Login({ onLogin }: { onLogin: (email: string) => void }) {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const register = mode === 'register';
+
+  async function submit(ev: FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    const f = new FormData(ev.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      const u = await api<{ email: string }>('POST', `/auth/${mode}`, {
+        email: String(f.get('email')),
+        password: String(f.get('password')),
+      });
+      onLogin(u.email);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="auth">
+      <h1>✉️ Sobres</h1>
+      <p className="muted">Tu presupuesto por sobres, sincronizado entre el móvil y el ordenador.</p>
+      <section className="panel">
+        <h2>{register ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
+        <form onSubmit={submit}>
+          <label>
+            Email <input name="email" type="email" autoComplete="username" required />
+          </label>
+          <label>
+            Contraseña
+            <input
+              name="password"
+              type="password"
+              minLength={8}
+              autoComplete={register ? 'new-password' : 'current-password'}
+              required
+            />
+          </label>
+          {error && (
+            <p className="msg error" role="alert">
+              {error}
+            </p>
+          )}
+          <button disabled={busy}>{register ? 'Crear cuenta' : 'Entrar'}</button>
+        </form>
+        <button
+          className="link switch"
+          onClick={() => {
+            setMode(register ? 'login' : 'register');
+            setError('');
+          }}
+        >
+          {register ? '¿Ya tienes cuenta? Inicia sesión' : '¿No tienes cuenta? Regístrate'}
+        </button>
+      </section>
+    </main>
+  );
+}
+
+function Budget({ email, onLogout }: { email: string; onLogout: () => void }) {
   const [data, setData] = useState<Summary | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
 
@@ -107,6 +196,12 @@ export function App() {
           <p className="muted">
             Periodo {day(data.period.start)} – {day(data.period.end)} · disponible {money(total)}
           </p>
+        </div>
+        <div className="account">
+          <span className="muted small">{email}</span>
+          <button className="link" onClick={onLogout}>
+            Cerrar sesión
+          </button>
         </div>
       </header>
 
@@ -288,6 +383,7 @@ export function App() {
         {data.transactions.length === 0 ? (
           <p className="muted">Sin movimientos todavía.</p>
         ) : (
+          <div className="scroll">
           <table>
             <thead>
               <tr>
@@ -321,6 +417,7 @@ export function App() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 

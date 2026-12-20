@@ -1,0 +1,20 @@
+# Blueprint de Render: https://render.com/docs/blueprint-spec
+# Un solo servicio sirve la API y la web: mismo dominio, así la cookie de sesión funciona sin CORS.
+services:
+  - type: web
+    name: sobres
+    runtime: node
+    plan: free
+    buildCommand: npm ci --prefix web && npm run build --prefix web && npm ci --omit=dev --prefix server
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      # Cadena de conexión de PostgreSQL (Neon): se pide al crear el servicio, no se guarda en el repo.
+      - key: DATABASE_URL
+        sync: false
