@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.whaixiao.sobres.Envelope
 import com.whaixiao.sobres.GROUPS
@@ -136,6 +137,34 @@ fun EnvelopeDialog(onDismiss: () -> Unit, onSave: (String, String, Int) -> Unit)
         Choice(GROUPS.entries.map { it.key to it.value }, group) { group = it }
         Field("Peso dentro de su grupo", weight, { weight = it.filter(Char::isDigit) }, KeyboardType.Number)
     }
+}
+
+@Composable
+fun PasswordDialog(onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var current by rememberSaveable { mutableStateOf("") }
+    var next by rememberSaveable { mutableStateOf("") }
+    FormDialog(
+        "Cambiar contraseña", "Guardar",
+        valid = current.isNotEmpty() && next.length >= 8,
+        onDismiss = onDismiss,
+        onConfirm = { onSave(current, next) },
+    ) {
+        PasswordField("Contraseña actual", current) { current = it }
+        PasswordField("Contraseña nueva (mínimo 8)", next) { next = it }
+    }
+}
+
+@Composable
+private fun PasswordField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

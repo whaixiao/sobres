@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import express, { type Request, type RequestHandler, type Response } from 'express';
+import type { SendResetEmail } from './mail.ts';
 import type { Db } from './db.ts';
 import { ValidationError } from './money.ts';
 
@@ -57,18 +58,28 @@ function recordFailure(key: string) {
   failures.set(key, f);
 }
 
-function credentials(body: unknown) {
-  const { email, password } = (body ?? {}) as Record<string, unknown>;
+function validEmail(email: unknown) {
   if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.length > 254) {
     throw new ValidationError('Email no válido');
   }
+  return email.trim().toLowerCase();
+}
+
+function validPassword(password: unknown) {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD || password.length > 200) {
     throw new ValidationError(`La contraseña debe tener entre ${MIN_PASSWORD} y 200 caracteres`);
   }
-  return { email: email.trim().toLowerCase(), password };
+  return password;
 }
 
-export function authRoutes(db: Db, secureCookies: boolean) {
+function credentials(body: unknown) {
+  const { email, password } = (body ?? {}) as Record<string, unknown>;
+  return { email: validEmail(email), password: validPassword(password) };
+}
+
+const RESET_MINUTES = 60;
+
+export function authRoutes(db: Db, secureCookies: boolean, sendReset: SendResetEmail, publicUrl: string) {
   const router = express.Router();
 
   /**
@@ -126,6 +137,54 @@ export function authRoutes(db: Db, secureCookies: boolean) {
     }
     failures.delete(key);
     await startSession(req, res, rows[0].id, email);
+  });
+
+  /** Siempre 204: no revela si el email tiene cuenta. El email se envía sin esperar, para no delatarlo por el tiempo. */
+  router.post('/forgot', async (req, res) => {
+    const email = validEmail(req.body?.email);
+    const { rows } = await db.query<{ id: number }>('SELECT id FROM users WHERE email = $1', [email]);
+    if (rows[0]) {
+      const token = randomBytes(32).toString('base64url');
+      await db.query('DELETE FROM password_resets WHERE user_id = $1 OR expires_at < now()', [rows[0].id]);
+      await db.query(
+        `INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3))`,
+        [hashToken(token), rows[0].id, RESET_MINUTES],
+      );
+      sendReset(email, `${publicUrl}/#reset=${token}`).catch((e) => console.error('No se pudo enviar el email de recuperación:', e.message));
+    }
+    res.status(204).end();
+  });
+
+  /** El token se consume al leerlo (DELETE ... RETURNING): no se puede usar dos veces. Cierra todas las sesiones. */
+  router.post('/reset', async (req, res) => {
+    const password = validPassword(req.body?.password);
+    const token = typeof req.body?.token === 'string' ? req.body.token : '';
+    const { rows } = await db.query<{ user_id: number }>(
+      'DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > now() RETURNING user_id',
+      [hashToken(token)],
+    );
+    if (!rows[0]) throw Object.assign(new Error('El enlace no es válido o ha caducado'), { status: 400 });
+    await db.query('UPDATE users SET password_hash = $1 WHERE id = $2', [await hashPassword(password), rows[0].user_id]);
+    await db.query('DELETE FROM sessions WHERE user_id = $1', [rows[0].user_id]);
+    res.status(204).end();
+  });
+
+  /** Con sesión iniciada: pide la contraseña actual y cierra el resto de sesiones (queda solo esta). */
+  router.post('/change-password', requireUser(db), async (req, res) => {
+    const userId = res.locals.userId as number;
+    const key = `pw|${userId}`;
+    if (isLocked(key)) return res.status(429).json({ error: 'Demasiados intentos. Prueba de nuevo en unos minutos.' });
+    const next = validPassword(req.body?.next);
+    const { rows } = await db.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [userId]);
+    const current = typeof req.body?.current === 'string' ? req.body.current : '';
+    if (!(await verifyPassword(current, rows[0].password_hash))) {
+      recordFailure(key);
+      return res.status(401).json({ error: 'La contraseña actual no es correcta' });
+    }
+    failures.delete(key);
+    await db.query('UPDATE users SET password_hash = $1 WHERE id = $2', [await hashPassword(next), userId]);
+    await db.query('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [userId, hashToken(sessionToken(req)!)]);
+    res.status(204).end();
   });
 
   router.post('/logout', async (req, res) => {
