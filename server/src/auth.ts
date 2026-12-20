@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import express, { type RequestHandler, type Response } from 'express';
+import express, { type Request, type RequestHandler, type Response } from 'express';
 import type { Db } from './db.ts';
 import { ValidationError } from './money.ts';
 
@@ -33,6 +33,10 @@ const readCookie = (header: string | undefined, name: string) =>
     ?.split(';')
     .map((c) => c.trim().split('='))
     .find(([k]) => k === name)?.[1];
+
+/** Token de sesión: cabecera Bearer (app nativa) o cookie (navegador). */
+const sessionToken = (req: Request) =>
+  req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1] ?? readCookie(req.headers.cookie, COOKIE);
 
 /**
  * Límite de intentos fallidos de login por email + IP: 10 cada 15 minutos.
@@ -67,13 +71,19 @@ function credentials(body: unknown) {
 export function authRoutes(db: Db, secureCookies: boolean) {
   const router = express.Router();
 
-  async function startSession(res: Response, userId: number) {
+  /**
+   * Navegador: el token va en una cookie HttpOnly que el JavaScript no puede leer.
+   * App nativa (`client: "app"`): el token se devuelve en el JSON y la app lo envía como
+   * `Authorization: Bearer`. Sin cookies no hay CSRF posible, y el token lo guarda la app.
+   */
+  async function startSession(req: Request, res: Response, userId: number, email: string, status = 200) {
     const token = randomBytes(32).toString('base64url');
     await db.query('DELETE FROM sessions WHERE expires_at < now()');
     await db.query(
       `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))`,
       [hashToken(token), userId, SESSION_DAYS],
     );
+    if (req.body?.client === 'app') return res.status(status).json({ email, token });
     // HttpOnly: el JavaScript de la página no puede leerla (XSS). SameSite=Lax: otras webs no pueden usarla en POST (CSRF).
     res.cookie(COOKIE, token, {
       httpOnly: true,
@@ -82,6 +92,7 @@ export function authRoutes(db: Db, secureCookies: boolean) {
       maxAge: SESSION_DAYS * 86_400_000,
       path: '/',
     });
+    res.status(status).json({ email });
   }
 
   router.post('/register', async (req, res) => {
@@ -95,8 +106,7 @@ export function authRoutes(db: Db, secureCookies: boolean) {
       .catch((e) => {
         throw e.code === '23505' ? Object.assign(new Error('Ya hay una cuenta con ese email'), { status: 409 }) : e;
       });
-    await startSession(res, rows[0].id);
-    res.status(201).json({ email });
+    await startSession(req, res, rows[0].id, email, 201);
   });
 
   router.post('/login', async (req, res) => {
@@ -115,12 +125,11 @@ export function authRoutes(db: Db, secureCookies: boolean) {
       return res.status(401).json({ error: 'Email o contraseña incorrectos' });
     }
     failures.delete(key);
-    await startSession(res, rows[0].id);
-    res.json({ email });
+    await startSession(req, res, rows[0].id, email);
   });
 
   router.post('/logout', async (req, res) => {
-    const token = readCookie(req.headers.cookie, COOKIE);
+    const token = sessionToken(req);
     if (token) await db.query('DELETE FROM sessions WHERE token_hash = $1', [hashToken(token)]);
     res.clearCookie(COOKIE, { path: '/' });
     res.status(204).end();
@@ -132,7 +141,7 @@ export function authRoutes(db: Db, secureCookies: boolean) {
 /** Exige sesión válida y deja el usuario en res.locals.userId. */
 export function requireUser(db: Db): RequestHandler {
   return async (req, res, next) => {
-    const token = readCookie(req.headers.cookie, COOKIE);
+    const token = sessionToken(req);
     const { rows } = token
       ? await db.query<{ user_id: number; email: string }>(
           `SELECT s.user_id, u.email FROM sessions s JOIN users u ON u.id = s.user_id

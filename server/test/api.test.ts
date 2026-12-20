@@ -158,3 +158,29 @@ test('bloquea el login tras 10 intentos fallidos', async () => {
   }
   assert.equal((await attacker('POST', '/auth/login', { email: 'dani@example.com', password: 'clave-correcta' })).status, 429);
 });
+
+test('app nativa: login con token Bearer, sin cookies', async () => {
+  const post = (path: string, body: unknown, token?: string) =>
+    fetch(base + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+  const reg = await post('/auth/register', { email: 'movil@example.com', password: 'clave-del-movil', client: 'app' });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.headers.get('set-cookie'), null); // la app no recibe cookie
+  const { token } = await reg.json();
+  assert.match(token, /^[\w-]{43}$/);
+
+  const login = await post('/auth/login', { email: 'movil@example.com', password: 'clave-del-movil', client: 'app' });
+  const second = (await login.json()).token;
+  assert.notEqual(second, token); // cada dispositivo tiene su propia sesión
+
+  const me = await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${second}` } });
+  assert.equal((await me.json()).email, 'movil@example.com');
+  assert.equal((await fetch(`${base}/summary`, { headers: { authorization: 'Bearer inventado' } })).status, 401);
+
+  assert.equal((await post('/auth/logout', {}, second)).status, 204);
+  assert.equal((await fetch(`${base}/summary`, { headers: { authorization: `Bearer ${second}` } })).status, 401);
+  assert.equal((await fetch(`${base}/summary`, { headers: { authorization: `Bearer ${token}` } })).status, 200);
+});
