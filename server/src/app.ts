@@ -30,20 +30,15 @@ const uid = (res: Response) => res.locals.userId as number;
 export function createApp(db: Db, opts: { today?: () => string; secureCookies?: boolean; registerLimit?: number } = {}) {
   const today = opts.today ?? localToday;
   const app = express();
-  // Cliente → Cloudflare → proxy de Render → app: con 1 salto req.ip era la IP (variable) de Cloudflare y los límites por IP no se llenaban nunca.
-  // Con 2 saltos es la IP real; lo que el cliente ponga en X-Forwarded-For queda a la izquierda y se ignora.
-  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 2));
+  // Medido en producción: X-Forwarded-For = cliente, Cloudflare, proxy de Render, y el socket es otro proxy interno.
+  // Con 3 saltos req.ip es el cliente real; lo que él ponga en X-Forwarded-For queda a la izquierda y se ignora.
+  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 3));
   app.disable('x-powered-by');
   app.use(securityHeaders);
   app.use(express.json({ limit: '100kb' }));
   app.use('/api', rateLimit(300, 60_000)); // uso normal de sobra; un bot no
   // Crear cuentas es lo que más interesa a un bot: 5 por IP y hora.
   app.use('/api/auth/register', rateLimit(opts.registerLimit ?? 5, 3_600_000, 'Demasiados registros desde esta red. Prueba más tarde.'));
-
-  // TEMPORAL: diagnóstico de la IP del cliente; borrar tras fijar los saltos de proxy.
-  app.get('/api/debug-ip', (req, res) => {
-    res.json({ ip: req.ip, ips: req.ips, xff: req.headers['x-forwarded-for'], cf: req.headers['cf-connecting-ip'], hops: app.get('trust proxy') });
-  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
