@@ -127,6 +127,39 @@ DATABASE_URL=postgres://sobres:sobres@localhost:5432/sobres npm start   # dentro
 **Un solo proceso:** tras `npm run build` en `web/`, `npm start` en `server/` sirve también la web en
 http://localhost:3000.
 
+## App Android nativa
+
+En [`android/`](android) hay una app nativa en **Kotlin + Jetpack Compose** que usa la misma API:
+inicias sesión con la misma cuenta y ves los mismos datos que en la web.
+
+```
+App Android (Kotlin) ─┐
+                      ├──►  API (Node)  ──►  PostgreSQL
+Web (React)          ─┘
+```
+
+- **Sesión con token Bearer** en lugar de cookie: al hacer login con `client: "app"` la API devuelve el
+  token en el JSON (a un navegador nunca se lo devuelve: para él sigue siendo una cookie `HttpOnly`).
+  El token se guarda en las preferencias privadas de la app, excluidas de las copias de seguridad.
+- **Dinero sin `Double`:** los importes llegan en céntimos (`Int`) y se formatean con `BigDecimal`;
+  lo que escribe el usuario se envía como texto y lo convierte el servidor, igual que en la web.
+- **Release solo HTTPS:** el HTTP sin cifrar está permitido únicamente en la variante debug y solo
+  hacia el servidor local.
+- Pantallas: login/registro, sobres con gasto diario y aviso de previsión, cobros recurrentes,
+  movimientos (toca uno para cambiarle el sobre), nuevo gasto, nueva paga, nuevo sobre e importar
+  un CSV con el selector de archivos del sistema. Desliza hacia abajo para actualizar.
+- Tests unitarios del cliente HTTP contra un servidor falso (`MockWebServer`) y del formato de dinero.
+
+**Probarla:** abre la carpeta `android/` en Android Studio, arranca la API en el PC (`npm run dev` en
+`server/`) y ejecuta la app en el emulador: en debug se conecta a `http://10.0.2.2:3000`, que es el
+PC visto desde el emulador. Con un móvil real por USB: `adb reverse tcp:3000 tcp:3000` y cambia
+`sobres.debugApiUrl` a `http://localhost:3000/` en [`android/gradle.properties`](android/gradle.properties).
+Para la versión release, pon tu URL de Render en `sobres.releaseApiUrl`.
+
+```bash
+cd android && ./gradlew testDebugUnitTest assembleDebug
+```
+
 ## Despliegue (para usarla desde el móvil)
 
 1. **Base de datos:** crea un proyecto gratuito en [Neon](https://neon.tech) y copia su cadena de
